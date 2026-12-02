@@ -1,0 +1,15 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: nhanik-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: nhanik
+      POSTGRES_PASSWORD: nhanik_dev_pwd
+      POSTGRES_DB: nhanik
+    ports:
+      - "5433:5432"
+    volumes:
+      - nhanik_pgdata:/var/lib/postgresql/data
+volumes:
+  nhanik_pgdata:

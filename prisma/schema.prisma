@@ -1,0 +1,239 @@
+// NHANIK — schéma de données (PostgreSQL)
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  CLIENT
+  PROVIDER
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum VerificationStatus {
+  PENDING
+  VERIFIED
+}
+
+enum SlotStatus {
+  OPEN
+  CLOSED
+}
+
+enum BookingStage {
+  confirmed
+  checked_in
+  in_progress
+  ready
+  completed
+  cancelled
+}
+
+model User {
+  id           String     @id @default(cuid())
+  role         Role       @default(CLIENT)
+  name         String
+  email        String?    @unique
+  phone        String?    @unique
+  passwordHash String
+  city         String?
+  status       UserStatus @default(ACTIVE)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  vehicles Vehicle[]
+  bookings Booking[]
+  provider Provider? @relation("ProviderOwner")
+}
+
+model Vehicle {
+  id        String   @id @default(cuid())
+  userId    String
+  brand     String
+  plate     String
+  year      String?
+  km        String?
+  isPrimary Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Category {
+  id             String  @id // lavage | garage | visite | plaques
+  name           String
+  providerLabel  String // ex. "Station de Lavage"
+  demandShare    String
+  phase          String
+  commissionPct  Int
+  avgDuration    Int
+  regulatedPrice Boolean @default(false)
+  active         Boolean @default(true)
+  sortOrder      Int     @default(0)
+
+  providers Provider[]
+}
+
+model Provider {
+  id                 String             @id @default(cuid())
+  ownerId            String?            @unique
+  name               String
+  typeId             String
+  city               String
+  district           String             @default("Centre")
+  address            String
+  hours              String             @default("08h30 – 19h30")
+  equipment          String             @default("")
+  capacity           Int                @default(2) // postes / ponts simultanés
+  waitGuaranteeMin   Int                @default(10)
+  rating             Float              @default(5)
+  reviewsCount       Int                @default(0)
+  verificationStatus VerificationStatus @default(PENDING)
+  mapX               Float              @default(46)
+  mapY               Float              @default(45)
+
+  // Paramètres d'exploitation
+  autoConfirm            Boolean @default(true)
+  whatsappAlerts         Boolean @default(true)
+  offPeakDiscountEnabled Boolean @default(true)
+  bufferMin              Int     @default(5)
+
+  // Dossier légal
+  rc          String
+  ice         String
+  patente     String    @default("")
+  agrement    String    @default("")
+  insurance   String    @default("")
+  inspectedAt DateTime?
+  certs       Json      @default("[]") // [{ title, ref, status }]
+
+  // Modèle de journée : créneaux générés automatiquement pour chaque date
+  slotTemplates Json @default("[]") // [{ time: "09:30", discount: 15 }]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  owner      User?      @relation("ProviderOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  category   Category   @relation(fields: [typeId], references: [id])
+  packages   Package[]
+  slots      Slot[]
+  bookings   Booking[]
+  activities Activity[]
+
+  @@index([city])
+  @@index([typeId])
+}
+
+model Package {
+  id         String  @id @default(cuid())
+  providerId String
+  name       String
+  duration   Int // minutes
+  price      Int // DH TTC
+  capacity   Int     @default(2)
+  active     Boolean @default(true)
+  sortOrder  Int     @default(0)
+
+  provider Provider  @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  bookings Booking[]
+
+  @@index([providerId])
+}
+
+model Slot {
+  id         String     @id @default(cuid())
+  providerId String
+  date       String // "YYYY-MM-DD" (heure locale Maroc)
+  time       String // "HH:MM"
+  discount   Int        @default(0) // remise heure creuse en %
+  status     SlotStatus @default(OPEN)
+
+  provider Provider  @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  bookings Booking[]
+
+  @@unique([providerId, date, time])
+  @@index([providerId, date])
+}
+
+model Booking {
+  id           String       @id @default(cuid())
+  ref          Int          @unique @default(autoincrement())
+  clientId     String?
+  providerId   String
+  packageId    String?
+  slotId       String?
+  serviceName  String
+  date         String // "YYYY-MM-DD"
+  time         String // "HH:MM"
+  startsAt     DateTime
+  basePrice    Int
+  discount     Int          @default(0)
+  price        Int
+  duration     Int
+  stage        BookingStage @default(confirmed)
+  note         String       @default("")
+  clientName   String
+  clientPhone  String
+  vehicleLabel String
+
+  feedbackScore   Int?
+  feedbackComment String?
+  feedbackAt      DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  client   User?    @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  provider Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  package  Package? @relation(fields: [packageId], references: [id], onDelete: SetNull)
+  slot     Slot?    @relation(fields: [slotId], references: [id], onDelete: SetNull)
+
+  @@index([clientId])
+  @@index([providerId, date])
+  @@index([slotId])
+}
+
+model Activity {
+  id         String   @id @default(cuid())
+  providerId String?
+  actor      String
+  text       String
+  type       String   @default("info")
+  createdAt  DateTime @default(now())
+
+  provider Provider? @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt])
+}
+
+model PlatformSettings {
+  id                       Int      @id @default(1)
+  maxWaitMinutes           Int      @default(10)
+  requireRcIceVerification Boolean  @default(true)
+  allowGuestBooking        Boolean  @default(true)
+  whatsappDispatch         Boolean  @default(true)
+  activeCities             String[] @default([])
+}
+
+model ContactMessage {
+  id        String   @id @default(cuid())
+  name      String
+  phone     String
+  email     String?
+  subject   String
+  message   String
+  handled   Boolean  @default(false)
+  createdAt DateTime @default(now())
+}
